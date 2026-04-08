@@ -168,6 +168,11 @@ function VRMModel({
   const [clip, setClip] = useState<AnimationClip | null>(null);
   const groupRef = useRef<Group>(null);
   const mixerRef = useRef<AnimationMixer | null>(null);
+  const elapsedRef = useRef(0);
+  const isBlinkingRef = useRef(false);
+  const blinkStartRef = useRef(0);
+  const nextBlinkAtRef = useRef(1 + Math.random() * 2);
+  const blinkDurationRef = useRef(0.12);
 
   const fbxLoader = useMemo(() => new FBXLoader(), []);
 
@@ -258,7 +263,40 @@ function VRMModel({
     }
   }, [clip, onFraming, vrm]);
 
+  useEffect(() => {
+    // Reset blink scheduling whenever a new VRM is loaded.
+    elapsedRef.current = 0;
+    isBlinkingRef.current = false;
+    blinkStartRef.current = 0;
+    nextBlinkAtRef.current = 1 + Math.random() * 2;
+  }, [vrm]);
+
   useFrame((_, delta) => {
+    elapsedRef.current += delta;
+
+    if (vrm?.expressionManager) {
+      const now = elapsedRef.current;
+      let blinkValue = 0;
+
+      if (!isBlinkingRef.current && now >= nextBlinkAtRef.current) {
+        isBlinkingRef.current = true;
+        blinkStartRef.current = now;
+      }
+
+      if (isBlinkingRef.current) {
+        const t = now - blinkStartRef.current;
+        if (t <= blinkDurationRef.current) {
+          const phase = t / blinkDurationRef.current;
+          blinkValue = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
+        } else {
+          isBlinkingRef.current = false;
+          nextBlinkAtRef.current = now + 1.5 + Math.random() * 3;
+        }
+      }
+
+      vrm.expressionManager.setValue("blink", blinkValue);
+    }
+
     mixerRef.current?.update(delta);
     vrm?.update(delta);
   });
