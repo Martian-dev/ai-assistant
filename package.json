@@ -6,7 +6,9 @@
     "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --noEmit",
+    "ci:check": "pnpm run typecheck && pnpm run lint"
   },
   "dependencies": {
     "@google/genai": "^1.49.0",
@@ -34,3 +36,4 @@
     "typescript": "^5.9.3"
   }
 }
+

@@ -77,7 +77,7 @@ export class PCMPlayer {
     this.isPlaying = true;
 
     const buffer = audioCtx.createBuffer(1, chunk.samples.length, chunk.sampleRate);
-    buffer.copyToChannel(chunk.samples, 0);
+    buffer.copyToChannel(new Float32Array(chunk.samples), 0);
 
     const src = audioCtx.createBufferSource();
     src.buffer = buffer;

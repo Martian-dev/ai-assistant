@@ -13,9 +13,32 @@ type GeminiLiveEvents = {
   onError?: (error: unknown) => void;
 };
 
+type LiveSession = Awaited<ReturnType<GoogleGenAI["live"]["connect"]>>;
+
+type LiveMessage = {
+  text?: string;
+  data?: string;
+  audio?: {
+    data?: string;
+    mimeType?: string;
+  };
+  serverContent?: {
+    turnComplete?: boolean;
+    interrupted?: boolean;
+    modelTurn?: {
+      parts?: Array<{
+        inlineData?: {
+          data?: string;
+          mimeType?: string;
+        };
+      }>;
+    };
+  };
+};
+
 export class GeminiLiveClient {
   private ai: GoogleGenAI;
-  private session: any;
+  private session: LiveSession | null = null;
   private events: GeminiLiveEvents = {};
 
   constructor(apiKey: string) {
@@ -46,7 +69,7 @@ export class GeminiLiveClient {
           this.events.onOpen?.();
         },
 
-        onmessage: (msg: any) => {
+        onmessage: (msg: LiveMessage) => {
           const audioChunks = extractAudioChunks(msg);
           const hasAudio = audioChunks.length > 0;
 
@@ -72,7 +95,7 @@ export class GeminiLiveClient {
           }
         },
 
-        onerror: (e: any) => {
+        onerror: (e: unknown) => {
           console.error(e);
           this.events.onError?.(e);
         },
@@ -87,7 +110,7 @@ export class GeminiLiveClient {
   sendAudio(pcmBuffer: ArrayBuffer) {
     const base64 = arrayBufferToBase64(pcmBuffer);
     try {
-      this.session.sendRealtimeInput({
+      this.session?.sendRealtimeInput({
         audio: {
           data: base64,
           mimeType: "audio/pcm;rate=16000",
@@ -147,7 +170,7 @@ type AudioChunk = {
   sampleRate: number;
 };
 
-function extractAudioChunks(msg: any): AudioChunk[] {
+function extractAudioChunks(msg: LiveMessage): AudioChunk[] {
   const chunks: AudioChunk[] = [];
 
   if (typeof msg?.audio?.data === "string") {
