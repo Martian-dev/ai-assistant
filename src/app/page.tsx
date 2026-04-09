@@ -16,8 +16,9 @@ import {
   VectorKeyframeTrack,
 } from "three";
 import { FBXLoader } from "three-stdlib";
-
-import { OrbitControls } from "@react-three/drei";
+import { GeminiLiveClient } from "~/lib/geminiLive";
+import { AudioEngine } from "~/lib/audioEngine";
+import { PCMPlayer } from "~/lib/pcmPlayer";
 
 const mixamoVRMRigMap: Record<string, string> = {
   mixamorigHips: "hips",
@@ -145,6 +146,13 @@ type Framing = {
   cameraDistance: number;
 };
 
+type VoiceState =
+  | "idle"
+  | "recording"
+  | "sending"
+  | "waiting_response"
+  | "playing";
+
 function CameraFraming({ framing }: { framing: Framing }) {
   const { camera } = useThree();
 
@@ -232,7 +240,8 @@ function VRMModel({
       const max = bounds.max;
 
       // Keep feet on y=0 and center avatar on screen in x/z.
-      vrm.scene.position.set(-center.x, -min.y, -center.z);
+      groupRef.current.position.set(-center.x, -min.y, -center.z);
+      vrm.scene.position.set(0, 0, 0);
       groupRef.current.add(vrm.scene);
 
       // Frame upper body: target midway between torso midpoint and head.
@@ -241,7 +250,7 @@ function VRMModel({
       const targetY = fullHeight * 0.75;
       const fov = (30 * Math.PI) / 180;
       const halfTopHalfHeight = topHalfHeight * 0.5;
-      const cameraDistance = (halfTopHalfHeight / Math.tan(fov / 2)) * 1.5;
+      const cameraDistance = (halfTopHalfHeight / Math.tan(fov / 2)) * 1;
 
       onFraming({
         targetY,
@@ -309,9 +318,114 @@ export default function Home() {
     targetY: 1.2,
     cameraDistance: 2.4,
   });
+  const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [outboundChunks, setOutboundChunks] = useState(0);
+  const [inboundChunks, setInboundChunks] = useState(0);
+  const isAwaitingResponseRef = useRef(false);
+
+  useEffect(() => {
+    const gemini = new GeminiLiveClient(process.env.NEXT_PUBLIC_GEMINI_API_KEY!);
+    const audio = new AudioEngine();
+    const player = new PCMPlayer({
+      onPlaybackStart: () => setVoiceState("playing"),
+      onPlaybackStop: () => {
+        if (isAwaitingResponseRef.current) {
+          setVoiceState("waiting_response");
+          return;
+        }
+
+        setVoiceState("idle");
+      },
+    });
+    gemini
+      .connect(
+        async (pcmResponse, sampleRate) => {
+          isAwaitingResponseRef.current = false;
+          setInboundChunks((prev) => prev + 1);
+          await player.enqueue(pcmResponse, sampleRate);
+        },
+        {
+          onSend: (bytes) => {
+            setOutboundChunks((prev) => prev + 1);
+            setVoiceState("sending");
+            console.log("Sent chunk", bytes);
+          },
+          onAudioChunk: (samples, sampleRate) => {
+            console.log("Received audio samples", samples, "rate", sampleRate);
+          },
+          onTurnComplete: () => {
+            if (isAwaitingResponseRef.current) {
+              setVoiceState("idle");
+            }
+          },
+          onInterrupted: () => {
+            player.clear();
+            setVoiceState("idle");
+          },
+          onError: (error) => {
+            console.error("Gemini Live error", error);
+            setVoiceState("idle");
+          },
+        },
+      )
+      .catch((error) => {
+        console.error("Failed to connect Gemini Live", error);
+        setVoiceState("idle");
+      });
+
+    audio
+      .init((pcmChunk) => {
+        if (!isAwaitingResponseRef.current) {
+          setVoiceState("sending");
+        }
+
+        try {
+          gemini.sendAudio(pcmChunk);
+        } catch (error) {
+          console.error("Failed to send audio chunk", error);
+        }
+      })
+      .catch((error) => {
+        console.error("Failed to initialize audio engine", error);
+        setVoiceState("idle");
+      });
+
+    const down = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !e.repeat) {
+        isAwaitingResponseRef.current = false;
+        player.clear();
+        setVoiceState("recording");
+        audio.start();
+      }
+    };
+
+    const up = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        audio.stop();
+        isAwaitingResponseRef.current = true;
+        setVoiceState("waiting_response");
+        try {
+          gemini.endAudioStream();
+        } catch (error) {
+          console.error("Failed to send audioStreamEnd", error);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      audio.destroy();
+      gemini.close();
+      void player.destroy();
+    };
+  }, []);
 
   return (
-    <main className="canvas-container w-full h-full bg-[#fdeed9]">
+    <main className="canvas-container relative h-full w-full bg-[#fdeed9]">
       <Canvas
         camera={{
           position: [0, framing.targetY, framing.cameraDistance],
@@ -320,17 +434,17 @@ export default function Home() {
       >
         <CameraFraming framing={framing} />
         <ambientLight intensity={0.5} />
-        <OrbitControls
-          target={[0, framing.targetY, 0]}
-          screenSpacePanning
-          minDistance={Math.max(framing.cameraDistance * 0.6, 0.5)}
-          maxDistance={Math.max(framing.cameraDistance * 2.2, 2)}
-        />
         <directionalLight position={[0, 10, 5]} intensity={1} />
         <Suspense fallback={null}>
           <VRMModel url="/model.vrm" onFraming={setFraming} />
         </Suspense>
       </Canvas>
+      <div className="pointer-events-none absolute left-4 top-4 rounded-md bg-black/70 px-3 py-2 text-xs text-white">
+        <div>state: {voiceState}</div>
+        <div>sent: {outboundChunks}</div>
+        <div>received: {inboundChunks}</div>
+      </div>
     </main>
   );
 }
+
