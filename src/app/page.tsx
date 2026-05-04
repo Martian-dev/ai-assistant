@@ -1,15 +1,29 @@
 "use client";
-import { Canvas } from "@react-three/fiber";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 // @ts-expect-error: No type definitions for GLTFLoader
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 import { VRM, VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { Group } from "three";
 
-import { OrbitControls } from "@react-three/drei";
+import { OrbitControls, useFBX } from "@react-three/drei";
+
+function Animate({ vrm }: { vrm: VRM | null }) {
+  useFrame(({ clock }) => {
+    if (!vrm) return;
+    const s = Math.sin(Math.PI * clock.elapsedTime);
+    // vrm.expressionManager?.setValue("aa", 0.5 + 0.5 * s);
+    vrm.expressionManager?.setValue("blinkLeft", 0.001 - 0.9 * s);
+    vrm.expressionManager?.setValue("blinkRight", 0.001 - 0.9 * s);
+    vrm.expressionManager?.update();
+  });
+  return null;
+}
+
 function VRMModel({ url }: { url: string }) {
   const [vrm, setVrm] = useState<VRM | null>(null);
   const groupRef = useRef<Group>(null);
+  const asset = useFBX("/Idle.fbx");
 
   useEffect(() => {
     const loader = new GLTFLoader();
@@ -24,7 +38,7 @@ function VRMModel({ url }: { url: string }) {
       undefined,
       (err: never) => {
         console.error("Failed to load VRM", err);
-      }
+      },
     );
   }, [url]);
 
@@ -36,10 +50,18 @@ function VRMModel({ url }: { url: string }) {
       VRMUtils.removeUnnecessaryVertices(vrm?.scene);
       VRMUtils.combineSkeletons(vrm?.scene);
       VRMUtils.combineMorphs(vrm);
+
+      // tweak expressions
     }
   }, [vrm]);
 
-  return <group ref={groupRef} />;
+  useMemo(() => { }, [asset, vrm]);
+
+  return (
+    <group ref={groupRef}>
+      <Animate vrm={vrm} />
+    </group>
+  );
 }
 
 export default function Home() {
